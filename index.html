@@ -863,6 +863,26 @@
     .admin-path .chk.no { background: #5a2b26; color: #ffd2cc; }
     .name-list { width: 100%; box-sizing: border-box; height: 140px; resize: vertical; border: 0; border-radius: 7px; background: #26302a; color: #cfe9d8; box-shadow: inset 0 0 0 1px var(--line); padding: 6px 8px; font: 500 10.5px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre; tab-size: 22; }
 
+    /* Ảnh thẻ để sạch, không chữ đè lên */
+    .tile.has-img .band, .tile.has-img .xy, .ccard.has-art .cn, .ccard.has-art .tag,
+    .mini-56x86.has-mini-img .sw, .mini-56x86.has-mini-img .mn, .mini-56x86.has-mini-img .mt { visibility: hidden; }
+
+    /* Phóng to: lá bài nằm giữa, ô đen chú thích bên dưới */
+    .center { display: flex; justify-content: center; }
+    .cardcol { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+    .cardcol .black-box { min-height: 0; }
+    #zoom { overflow: auto; justify-content: safe center; }
+    #zoom .zc { justify-content: center; align-items: flex-start; flex: none; }
+    #zoom .zc .cardcol { width: 185px; }
+    #zoom .zc .cardcol:only-child { width: 370px; }
+    #zoom .black-box { max-width: 370px; flex: none; }
+    .mcards { align-items: flex-start; }
+    .mcards .cardcol { width: 180px; cursor: default; }
+    .mcards .cardcol[data-act] { cursor: pointer; }
+    .mcards .black-box { padding: 7px 8px; margin-top: 6px; }
+    .mcards .bb-title { font-size: 12.5px; }
+    .mcards .bb-body { font-size: 11px; }
+
     @media (prefers-reduced-motion: reduce) {
       * { animation: none !important; transition: none !important; }
     }
@@ -1224,7 +1244,10 @@
       'Tàu đổ bộ': 'ship', 'Trực thăng Mi-8': 'heli'
     };
 
-    let bgmAudio = null, bgmToken = 0;
+    /* Nhạc nền: 3 bài, phát ngẫu nhiên, hết bài chờ 5 giây rồi phát bài khác */
+    const BGM_KEYS = ['music1', 'music2', 'music3'];
+    const BGM_GAP = 5000;
+    let bgmAudio = null, bgmToken = 0, bgmTimer = 0, bgmLast = '';
     function cardSnd(c) {
       return c.snd || SND[c.name] || (c.k === 'atk' ? { gun: 'ak', melee: 'knife', boom: 'grenade' }[c.tag] : c.k === 'def' ? 'riot' : c.k === 'ser' ? 'potion' : 'jeep');
     }
@@ -1265,11 +1288,33 @@
     function bgmList(key) {
       return [DB.urls['bgm:' + key], MEDIA[key] ? joinPath(MEDIA.audDir, MEDIA[key]) : '', gameAudPath(key)];
     }
-    function playBgmTrack(key) {
-      if (MUTED) return;
-      const tk = ++bgmToken;
+    function stopBgm() {
+      bgmToken++;
+      clearTimeout(bgmTimer);
       if (bgmAudio) { bgmAudio.pause(); bgmAudio = null; }
-      bgmAudio = playChain(bgmList(key), { loop: true, volume: .45, alive: () => tk === bgmToken, onSwap: a => { if (tk === bgmToken) bgmAudio = a; } });
+    }
+    function startBgm(key, opt = {}) {
+      stopBgm();
+      if (MUTED) return;
+      const tk = bgmToken;
+      bgmLast = key;
+      const watch = a => {
+        if (!a) return;
+        if (tk !== bgmToken) { a.pause(); return; }
+        bgmAudio = a;
+        a.addEventListener('ended', () => {
+          if (tk !== bgmToken) return;
+          bgmTimer = setTimeout(() => { if (tk === bgmToken) playRandomBgm(); }, BGM_GAP);
+        }, { once: true });
+      };
+      watch(playChain(bgmList(key), { volume: .45, alive: () => tk === bgmToken, onSwap: watch, onPlay: opt.onPlay, onFail: opt.onFail }));
+    }
+    function playRandomBgm(tried = []) {
+      let pool = BGM_KEYS.filter(k => !tried.includes(k));
+      if (!pool.length) return;
+      if (pool.length > 1) pool = pool.filter(k => k !== bgmLast);
+      const key = pool[rnd(pool.length)];
+      startBgm(key, { onFail: () => playRandomBgm([...tried, key]) });
     }
 
     function playCardSound(c) {
@@ -1319,8 +1364,8 @@
       music2: '',
       music3: '',
       background: '',
-      imgDir: '/assets/anh',
-      audDir: '/assets/nhac',
+      imgDir: './assets/anh',
+      audDir: './assets/nhac',
       home: '',
       climax: '',
       climaxCode: 'CLX-02M',
@@ -1328,8 +1373,8 @@
       card: {}
     };
     try { MEDIA = { ...MEDIA, ...JSON.parse(localStorage.getItem('hmkn-media') || '{}'), card: { ...(JSON.parse(localStorage.getItem('hmkn-media') || '{}').card || {}) } }; } catch (e) {}
-    if (!MEDIA.imgDir) MEDIA.imgDir = '/assets/anh';
-    if (!MEDIA.audDir) MEDIA.audDir = '/assets/nhac';
+    if (!MEDIA.imgDir || MEDIA.imgDir === '/assets/anh') MEDIA.imgDir = './assets/anh';
+    if (!MEDIA.audDir || MEDIA.audDir === '/assets/nhac') MEDIA.audDir = './assets/nhac';
     function saveMedia() { try { localStorage.setItem('hmkn-media', JSON.stringify(MEDIA)); return true; } catch (e) { return false; } }
 
     /* ===== Kho tệp lưu vĩnh viễn (IndexedDB) + ghép thư mục ===== */
@@ -1344,8 +1389,8 @@
 
     /* ===== Đường dẫn mặc định theo mã tên =====
        Mã tên = tên lá bài viết thường, liền nhau, không dấu. VD: "Súng ngắm AWM" → sungngamawm
-       Lá bài:  /assets/anh/<mã>.png   ·   /assets/nhac/<mã>.mp3
-       Game:    /assets/anh/game/...   ·   /assets/nhac/game/...                      */
+       Lá bài:  ./assets/anh/<mã>.png   ·   ./assets/nhac/<mã>.mp3
+       Game:    ./assets/anh/game/...   ·   ./assets/nhac/game/...                      */
     function slugName(s) {
       return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]/g, '');
     }
@@ -1589,7 +1634,7 @@
         setup: { n, h },
         mode: G.mode || 'solo'
       };
-      playBgmTrack('music1');
+      playRandomBgm();
       log(`Ván mới (${modeLabel(G.mode)}): ${n} người chơi. ${players[G.cur].name} đi đầu.`);
       render();
       loop(RUN).catch(e => { if (!(e instanceof Abort)) console.error(e); });
@@ -1967,7 +2012,7 @@
       let n = 0;
       G.zoomCell = p.pos;
       render();
-      await zoom([], `${p.name} · ${t.name}`, t.text, false, { html: tileBig(t, p.pos), ms: p.human ? 1450 : 1000 });
+      await zoom([], `${p.name} · ${t.name}`, '', false, { html: tileBig(t, p.pos), box: blackBox(t.name, `Địa hình · ô ${coord(p.pos)}`, t.text), ms: p.human ? 1800 : 1200 });
       G.zoomCell = null;
 
       // Lấy 1 lá theo điều kiện từ Phế khí (lá mới nhất), trả về lá đó hoặc null
@@ -2535,19 +2580,22 @@
     }
     function closeModal(v) { const m = G.modal; G.modal = null; render(); m.res(v); }
 
+    const blackBox = (title, meta, body) => `<div class="black-box">
+      <div class="bb-title">${esc(title)}</div>
+      ${meta ? `<div class="bb-meta">${esc(meta)}</div>` : ''}
+      <div class="bb-body">${esc(body)}</div>
+    </div>`;
+    const cardBox = c => blackBox(c.name || 'Huyết Thanh Khởi Nguyên', cardCategoryMeta(c), cardDescription(c));
+
     let zoomDone = null;
     async function zoom(cards, cap, sub, kill, o = {}) {
       const z = document.getElementById('zoom');
-      // Khi phóng to lá bài: hiển thị kèm ô đen giải thích rõ chức năng
-      const descList = cards.filter(c => c && c.name).map(c =>
-        `<div class="black-box" style="margin-top:6px">
-          <div class="bb-title">${esc(c.name)}</div>
-          <div class="bb-meta">${esc(cardCategoryMeta(c))}</div>
-          <div class="bb-body">${esc(cardDescription(c))}</div>
-        </div>`
-      ).join('');
-      z.innerHTML = `${kill ? '<div class="kill">HẠ GỤC</div>' : ''}<div class="zc">${o.html || cards.map(c => cardHTML(c, 175, true)).join('')}</div>
-        <div class="cap">${esc(cap)}</div><div class="sub">${esc(sub || '')}</div>${descList}`;
+      // Mỗi lá bài nằm giữa, có ô đen chú thích ngay bên dưới
+      const body = o.html
+        ? o.html
+        : cards.map(c => `<div class="cardcol">${cardHTML(c, 175, true)}${cardBox(c)}</div>`).join('');
+      z.innerHTML = `${kill ? '<div class="kill">HẠ GỤC</div>' : ''}${body ? `<div class="zc">${body}</div>` : ''}${o.box || ''}
+        <div class="cap">${esc(cap)}</div><div class="sub">${esc(sub || '')}</div>`;
       z.hidden = false;
       const r = RUN;
       await new Promise(res => { zoomDone = res; setTimeout(res, o.ms || (kill ? 1900 : 1550)); });
@@ -2618,7 +2666,6 @@
       if (artUrl) {
         return `<div class="card k-${c.k} full-art${lg ? ' lg' : ''} ${extra}" style="--w:${w}px;${customStyle}" data-uid="${c.uid}">
           <img class="card-bg-img" src="${esc(artUrl)}" alt="${esc(c.name)}">
-          ${badge !== '' ? `<span class="art-badge">${badge}</span>` : ''}
         </div>`;
       }
 
@@ -2644,7 +2691,6 @@
       if (img) {
         return `<div class="card lg full-art" style="--w:170px;--kc:${t.band}">
           <img class="card-bg-img" src="${esc(img)}" alt="${esc(t.name)}">
-          <span class="art-badge">${coord(pos)}</span>
         </div>`;
       }
       return `<div class="card lg" style="--w:170px;--kc:${t.band}">
@@ -2659,9 +2705,9 @@
       const active = G.started && !G.over && G.cur === p.i;
       const tg = act && G.targets && G.targets.get(p.i);
       const cArt = cardImg(p.char.name);
-      const bgStyle = cArt ? `background-image:linear-gradient(rgba(0,0,0,.15),rgba(0,0,0,.55)),url('${esc(cArt).replace(/'/g, '%27')}');` : '';
+      const bgStyle = cArt ? `background-image:url('${esc(cArt).replace(/'/g, '%27')}');` : '';
       return `<div class="cwrap" style="--pc:${p.color}">${active && act ? '<div class="turn-arrow" aria-label="Đang tới lượt"></div>' : ''}
-        <div class="ccard${active ? ' active' : ''}${tg ? ' tgt' : ''}${p.pos ? '' : ' out'}" style="--w:${w}px;--pc:${p.color};${bgStyle}" ${act ? `data-act="seat" data-pi="${p.i}"` : ''} role="button" tabindex="0" aria-label="${esc(p.name)}">
+        <div class="ccard${cArt ? ' has-art' : ''}${active ? ' active' : ''}${tg ? ' tgt' : ''}${p.pos ? '' : ' out'}" style="--w:${w}px;--pc:${p.color};${bgStyle}" ${act ? `data-act="seat" data-pi="${p.i}"` : ''} role="button" tabindex="0" aria-label="${esc(p.name)}">
           <div class="cb">${esc(p.name)}</div>
           <div class="mono" style="${cArt ? 'opacity:0' : ''}">${p.char.mono}</div>
           <div class="cn">${esc(p.char.name)}</div>
@@ -2957,8 +3003,8 @@
             </button>`;
           }).join('')}
         </div>
-        <div class="black-box" style="display:flex;gap:10px;align-items:flex-start">
-          ${chosenImg ? `<img src="${esc(chosenImg)}" alt="" style="width:68px;aspect-ratio:56/86;object-fit:cover;border-radius:6px;border:1px solid #4c5c4f;flex:none">` : ''}
+        ${chosenImg ? `<div class="center" style="margin-top:10px"><img src="${esc(chosenImg)}" alt="" style="width:220px;aspect-ratio:56/86;object-fit:cover;border-radius:12px;border:1px solid #4c5c4f"></div>` : ''}
+        <div class="black-box">
           <div style="flex:1;min-width:0">
             <div class="bb-title">${esc(chosen ? chosen.name : '')}</div>
             <div class="bb-meta">${esc(chosen ? chosen.meta : '')}</div>
@@ -3033,9 +3079,9 @@
 
     function adminHTML() {
       const tracks = [
-        ['music1', 'Nhạc nền 1 · Khởi đầu trận đấu'],
-        ['music2', 'Nhạc nền 2 · Truy kích & Giao tranh'],
-        ['music3', 'Nhạc nền 3 · Sinh tồn cuối trận']
+        ['music1', 'Nhạc nền 1 · Phát ngẫu nhiên'],
+        ['music2', 'Nhạc nền 2 · Phát ngẫu nhiên'],
+        ['music3', 'Nhạc nền 3 · Phát ngẫu nhiên']
       ];
       const trackBlocks = tracks.map(([key, label]) => {
         const curPath = MEDIA[key] || '';
@@ -3109,10 +3155,10 @@
         <div class="admin-item">
           <b>Thư mục ảnh & thư mục nhạc</b>
           <div class="f2" style="margin-top:4px">
-            <input data-media="imgDir" value="${esc(MEDIA.imgDir || '')}" placeholder="/assets/anh">
-            <input data-media="audDir" value="${esc(MEDIA.audDir || '')}" placeholder="/assets/nhac">
+            <input data-media="imgDir" value="${esc(MEDIA.imgDir || '')}" placeholder="./assets/anh">
+            <input data-media="audDir" value="${esc(MEDIA.audDir || '')}" placeholder="./assets/nhac">
           </div>
-          <div class="admin-note">Mặc định <code>/assets/anh</code> và <code>/assets/nhac</code>. Nếu mở file trực tiếp (không qua máy chủ web), đổi thành <code>./assets/anh</code> và <code>./assets/nhac</code>.</div>
+          <div class="admin-note">Mặc định <code>./assets/anh</code> và <code>./assets/nhac</code> (thư mục nằm cạnh file index.html).</div>
         </div>
 
         <h3>Danh sách tên file cần chuẩn bị</h3>
@@ -3221,8 +3267,8 @@
       const m = G.modal;
       return `<div class="scrim"><div class="panel">
         <h2>${esc(m.title)}</h2><p>${esc(m.text || '')}</p>
-        ${m.showCards ? `<div class="mcards" style="pointer-events:none">${m.showCards.map(c => cardHTML(c, 110, true)).join('')}</div>` : ''}
-        ${m.pickCards ? `<div class="mcards">${m.pickCards.map(c => `<div data-act="mcard" data-v="${c.uid}" role="button" tabindex="0">${cardHTML(c, 96, true)}</div>`).join('')}</div>` : ''}
+        ${m.showCards ? `<div class="mcards">${m.showCards.map(c => `<div class="cardcol">${cardHTML(c, 110, true)}${cardBox(c)}</div>`).join('')}</div>` : ''}
+        ${m.pickCards ? `<div class="mcards">${m.pickCards.map(c => `<div class="cardcol" data-act="mcard" data-v="${c.uid}" role="button" tabindex="0">${cardHTML(c, 96, true)}${cardBox(c)}</div>`).join('')}</div>` : ''}
         ${m.opts ? `<div class="opts">${m.opts.map((o, i) => `<button class="opt ${o.kind || ''}" data-act="mopt" data-v="${i}">${esc(o.label)}${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</button>`).join('')}</div>` : ''}
       </div></div>`;
     }
@@ -3269,12 +3315,12 @@
       if (!h) { G.slotDetail = null; return ''; }
       const canAct = p === cur() && G.wait && G.wait.type === 'action' && !G.busy;
       const defs = p.hand.filter(c => isSlotPlaceable(c));
-      let opts = `<div class="black-box" style="margin-top:0;padding:8px 10px"><div class="bb-title">${esc(h.name)}</div><div class="bb-body">${esc(cardDescription(h))}</div></div>`;
+      let opts = '';
       defs.forEach(c => {
         opts += `<button class="opt def" data-act="swap" data-k="${k}" data-uid="${c.uid}" ${canAct ? '' : 'disabled'}>Đổi với ${esc(c.name)}<small>${esc(c.text || '')}</small></button>`;
       });
       opts += `<button class="opt" data-act="unslot" data-k="${k}" ${canAct && p.hand.length < HAND_MAX ? '' : 'disabled'}>Lấy về tay<small>${p.hand.length < HAND_MAX ? 'Ô này sẽ trống.' : 'Tay đã đủ 5 lá.'}</small></button><button class="opt" data-act="close">Đóng</button>`;
-      return `<div class="sheet">${cardHTML(h, 148, true)}<div class="opts">${opts}</div></div>`;
+      return `<div class="scrim" data-act="close"><div class="panel" data-stop><div class="center">${cardHTML(h, 185, true)}</div>${cardBox(h)}<div class="opts">${opts}</div></div></div>`;
     }
 
     function infoHTML() {
@@ -3300,9 +3346,16 @@
           </div>`;
       } else if (f.type === 'player') {
         const p = G.players[f.pi];
-        body = `<div class="row" style="align-items:flex-start">${charHTML(p, 96, false)}<div style="min-width:0"><h2 style="color:${p.color}">${esc(p.name)}</h2><div class="kicker">${esc(p.char.name)}</div>
-          <div class="black-box" style="margin-top:4px;min-height:auto"><div class="bb-title">Kỹ năng: ${esc(p.char.name)}</div><div class="bb-body">${esc(p.char.text)}</div></div>
-          <p style="color:var(--mute);margin-top:6px">${p.pos ? 'Đang ở ' + coord(p.pos) : 'Chưa có mặt trên sân'} · ${p.hand.length} trang bị · ${p.slots.length} thẻ ô trống · ${p.kills} lần hạ gục${G.serum === p.i ? ' · <b style="color:var(--serum)">giữ Huyết Thanh Khởi Nguyên</b>' : ''}</p></div></div>`;
+        const art = cardImg(p.char.name);
+        const pic = art
+          ? `<div class="card lg full-art" style="--w:240px"><img class="card-bg-img" src="${esc(art)}" alt="${esc(p.char.name)}"></div>`
+          : charHTML(p, 200, false);
+        body = `<div class="center">${pic}</div>
+          <div class="black-box">
+            <div class="bb-title" style="color:${p.color}">${esc(p.name)} · ${esc(p.char.name)}</div>
+            <div class="bb-meta">${p.pos ? 'Đang ở ' + coord(p.pos) : 'Chưa có mặt trên sân'} · ${p.hand.length} trang bị · ${p.slots.length} thẻ ô trống · ${p.kills} lần hạ gục${G.serum === p.i ? ' · đang giữ Huyết Thanh Khởi Nguyên' : ''}</div>
+            <div class="bb-body">Kỹ năng: ${esc(p.char.text)}</div>
+          </div>`;
       }
       return `<div class="scrim" data-act="close"><div class="panel" data-stop>${body}<button class="btn" style="width:100%;margin-top:10px" data-act="close">Đóng</button></div></div>`;
     }
@@ -3443,8 +3496,8 @@
         case 'mute':
           MUTED = !MUTED;
           try { localStorage.setItem('hmkn-mute', MUTED ? '1' : '0'); } catch (e) {}
-          if (MUTED && bgmAudio) { bgmAudio.pause(); }
-          else if (!MUTED) { sfx('pistol'); playBgmTrack('music1'); }
+          if (MUTED) { stopBgm(); }
+          else { sfx('pistol'); playRandomBgm(); }
           render();
           break;
         case 'zoomskip': if (zoomDone) zoomDone(); break;
@@ -3461,15 +3514,22 @@
           break;
         case 'library': catalogType = v; catalogSelected = 0; G.prevPanel = G.panel; G.panel = 'library'; render(); break;
         case 'libtab': catalogType = v; catalogSelected = 0; render(); break;
-        case 'libpick': catalogSelected = +v; render(); break;
+        case 'libpick': {
+          catalogSelected = +v;
+          render();
+          const box = document.querySelector('#layer .panel .black-box');
+          if (box) box.scrollIntoView({ block: 'nearest' });
+          break;
+        }
         case 'admin': G.prevPanel = G.panel; G.panel = 'admin'; render(); break;
         case 'leaderboard': G.prevPanel = G.panel; G.panel = 'leaderboard'; render(); break;
         case 'musicplay': {
           const el = document.querySelector(`[data-media="${v}"]`);
           if (el) MEDIA[v] = el.value.trim();
           if (MUTED) { toast('Đang tắt tiếng'); break; }
-          if (bgmAudio) bgmAudio.pause();
-          playChain(bgmList(v), { onPlay: u => toast('Đang phát: ' + (isLocalUrl(u) ? 'tệp đã tải lên' : u)), onFail: () => toast('Chưa có file: ' + gameAudPath(v)) });
+          const o = { onPlay: u => toast('Đang phát: ' + (isLocalUrl(u) ? 'tệp đã tải lên' : u)), onFail: () => toast('Chưa có file: ' + gameAudPath(v)) };
+          if (BGM_KEYS.includes(v)) startBgm(v, o);
+          else { stopBgm(); playChain(bgmList(v), o); }
           break;
         }
         case 'sfxplay': {
