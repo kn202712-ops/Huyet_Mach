@@ -109,9 +109,9 @@
     .brand { font: 800 15px/1 var(--f-display); letter-spacing: .04em; white-space: nowrap; }
     .brand b { color: var(--blood); }
 
-    .clock { display: flex; align-items: center; gap: 3px; margin-left: auto; }
+    .clock { display: flex; align-items: center; gap: 2px; margin-left: auto; }
     .clock .lbl { font: 600 10px/1 var(--f-display); letter-spacing: .08em; color: var(--mute); margin-right: 3px; }
-    .pip { width: 7px; height: 14px; border-radius: 2px; background: #e6b84a; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .25); }
+    .pip { width: 4px; height: 14px; border-radius: 2px; background: #e6b84a; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .25); }
     .pip.off { background: #2c352f; box-shadow: inset 0 0 0 1px var(--line); }
 
     .tbtn {
@@ -1157,7 +1157,7 @@
     let AC = null, NB = null, MUTED = false;
     try { MUTED = localStorage.getItem('hmkn-mute') === '1'; } catch (e) {}
 
-    /* Âm lượng riêng cho nhạc nền và tiếng động (0 → 1) */
+    /* Âm lượng riêng cho nhạc và tiếng động (0 → 1) */
     const VOL = { music: .7, sfx: .4 };
     try { const v = JSON.parse(localStorage.getItem('hmkn-vol') || '{}'); ['music', 'sfx'].forEach(k => { if (v[k] >= 0 && v[k] <= 1) VOL[k] = +v[k]; }); } catch (e) {}
     const LIVE = new Set();   // các tệp âm thanh đang phát
@@ -1325,10 +1325,13 @@
       'Tàu đổ bộ': 'ship', 'Trực thăng Mi-8': 'heli'
     };
 
-    /* Nhạc nền: 3 bài, phát ngẫu nhiên, hết bài chờ 20 giây rồi phát bài khác */
-    const BGM_KEYS = ['music1', 'music2', 'music3'];
-    const BGM_GAP = 20000;
-    let bgmAudio = null, bgmToken = 0, bgmTimer = 0, bgmLast = '';
+    /* Mốc thời gian của ván và mốc bật nhạc cao trào */
+    const TIME_MAX = 15, CLIMAX_AT = 7;
+    /* Nhạc game: 1 bản môi trường + 5 bài cao trào (chọn ngẫu nhiên), đều phát lặp */
+    const AMBIENT_KEY = 'ambient';
+    const CLIMAX_KEYS = ['climax1', 'climax2', 'climax3', 'climax4', 'climax5'];
+    const MUSIC_KEYS = [AMBIENT_KEY, ...CLIMAX_KEYS];
+    let bgmAudio = null, bgmToken = 0, climaxLast = '';
     function cardSnd(c) {
       return c.snd || SND[c.name] || (c.k === 'atk' ? { gun: 'ak', melee: 'knife', boom: 'grenade' }[c.tag] : c.k === 'def' ? 'riot' : c.k === 'ser' ? 'potion' : 'jeep');
     }
@@ -1377,35 +1380,42 @@
     }
 
     function bgmList(key) {
-      return [DB.urls['bgm:' + key], MEDIA[key] ? joinPath(MEDIA.audDir, MEDIA[key]) : '', gameAudPath(key)];
+      const list = [DB.urls['bgm:' + key], MEDIA[key] ? joinPath(MEDIA.audDir, MEDIA[key]) : '', gameAudPath(key)];
+      // Bài cao trào 1 vẫn nhận tệp cao trào đã cài từ bản cũ
+      if (key === 'climax1') list.push(DB.urls['bgm:climax'], MEDIA.climax ? joinPath(MEDIA.audDir, MEDIA.climax) : '', gameAudPath('climax'));
+      return list;
     }
     function stopBgm() {
       bgmToken++;
-      clearTimeout(bgmTimer);
       if (bgmAudio) { bgmAudio.pause(); LIVE.delete(bgmAudio); bgmAudio = null; }
     }
     function startBgm(key, opt = {}) {
       stopBgm();
       if (MUTED) return;
       const tk = bgmToken;
-      bgmLast = key;
       const watch = a => {
         if (!a) return;
         if (tk !== bgmToken) { a.pause(); return; }
         bgmAudio = a;
-        a.addEventListener('ended', () => {
-          if (tk !== bgmToken) return;
-          bgmTimer = setTimeout(() => { if (tk === bgmToken) playRandomBgm(); }, BGM_GAP);
-        }, { once: true });
       };
-      watch(playChain(bgmList(key), { volume: .45, bus: 'music', alive: () => tk === bgmToken, onSwap: watch, onPlay: opt.onPlay, onFail: opt.onFail }));
+      watch(playChain(bgmList(key), { loop: true, volume: .45, bus: 'music', alive: () => tk === bgmToken, onSwap: watch, onPlay: opt.onPlay, onFail: opt.onFail }));
     }
-    function playRandomBgm(tried = []) {
-      let pool = BGM_KEYS.filter(k => !tried.includes(k));
-      if (!pool.length) return;
-      if (pool.length > 1) pool = pool.filter(k => k !== bgmLast);
+    function playAmbient() { startBgm(AMBIENT_KEY); }
+    /* Chọn ngẫu nhiên 1 bài cao trào; bài thiếu tệp thì thử bài khác, hết bài thì giữ nhạc môi trường */
+    function playClimax(opt = {}, tried = []) {
+      let pool = CLIMAX_KEYS.filter(k => !tried.includes(k) && bgmList(k).some(u => u && AVAIL[u] !== false));
+      if (!pool.length) { playAmbient(); return; }
+      if (pool.length > 1) pool = pool.filter(k => k !== climaxLast);
       const key = pool[rnd(pool.length)];
-      startBgm(key, { onFail: () => playRandomBgm([...tried, key]) });
+      startBgm(key, {
+        onPlay: u => { climaxLast = key; if (opt.onPlay) opt.onPlay(key, u); },
+        onFail: () => playClimax(opt, [...tried, key])
+      });
+    }
+    /* Phát đúng loại nhạc theo tình trạng ván đấu (dùng khi bật lại âm thanh) */
+    function resumeMusic() {
+      if (G.started && G.climaxPlayed) playClimax();
+      else playAmbient();
     }
 
     function playCardSound(c) {
@@ -1451,16 +1461,17 @@
     function saveCustom() { try { localStorage.setItem('hmkn-custom', JSON.stringify(CUSTOM)); return true; } catch (e) { return false; } }
 
     let MEDIA = {
-      music1: '',
-      music2: '',
-      music3: '',
+      ambient: '',
+      climax1: '',
+      climax2: '',
+      climax3: '',
+      climax4: '',
+      climax5: '',
       background: '',
       imgDir: './assets/anh',
       audDir: './assets/nhac',
       home: '',
       climax: '',
-      climaxCode: 'CLX-02M',
-      climaxName: '',
       card: {}
     };
     try { MEDIA = { ...MEDIA, ...JSON.parse(localStorage.getItem('hmkn-media') || '{}'), card: { ...(JSON.parse(localStorage.getItem('hmkn-media') || '{}').card || {}) } }; } catch (e) {}
@@ -1486,7 +1497,7 @@
       return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]/g, '');
     }
     const GAME_DIR = 'game';
-    const GAME_AUD_FILE = { music1: 'nhacnen1.mp3', music2: 'nhacnen2.mp3', music3: 'nhacnen3.mp3', climax: 'caotrao.mp3' };
+    const GAME_AUD_FILE = { ambient: 'moitruong.mp3', climax1: 'caotrao1.mp3', climax2: 'caotrao2.mp3', climax3: 'caotrao3.mp3', climax4: 'caotrao4.mp3', climax5: 'caotrao5.mp3', climax: 'caotrao.mp3' };
     const GAME_IMG_FILE = { background: 'nenbanchoi.png', background2: 'nenbanchoi2.png', home: 'manhinhchinh.png' };
     const defImgPath = name => joinPath(MEDIA.imgDir, slugName(name) + '.png');
     const defAudPath = name => joinPath(MEDIA.audDir, slugName(name) + '.mp3');
@@ -1652,7 +1663,7 @@
       players: [],
       deck: [],
       discard: [],
-      time: 10,
+      time: TIME_MAX,
       serum: null,
       log: [],
       panel: 'setup',
@@ -1692,7 +1703,7 @@
         players,
         deck: buildDeck(),
         discard: [],
-        time: 10,
+        time: TIME_MAX,
         serum: null,
         log: [],
         cur: rnd(n),
@@ -1725,7 +1736,7 @@
         setup: { n, h, map: G.setup.map },
         mode: G.mode || 'solo'
       };
-      playRandomBgm();
+      playAmbient();
       log(`Ván mới (${modeLabel(G.mode)}): ${n} người chơi. ${players[G.cur].name} đi đầu.`);
       render();
       loop(RUN).catch(e => { if (!(e instanceof Abort)) console.error(e); });
@@ -2692,9 +2703,9 @@
       v.noHeal = false;
       v.noCounter = false;
       G.time = Math.max(0, G.time - 1);
-      if (G.time === 2 && !G.climaxPlayed) {
+      if (G.time <= CLIMAX_AT && !G.climaxPlayed) {
         G.climaxPlayed = true;
-        playChain(bgmList('climax'), { bus: 'music', onPlay: u => toast(`Còn 2 mốc thời gian — Âm thanh cao trào: ${MEDIA.climaxName || MEDIA.climax || u.split('/').pop()}`) });
+        playClimax({ onPlay: key => toast(`Còn ${G.time} mốc thời gian — Nhạc cao trào ${key.slice(-1)}`) });
       }
       // Huyết Thanh Mê Hoặc: kẻ hạ gục cướp 1 lá ngẫu nhiên trên tay mục tiêu trước khi bài vào Phế khí
       let charmTxt = '';
@@ -2733,7 +2744,7 @@
       extra += charmTxt;
       log(`${k.name} hạ gục ${v.name}. Còn ${G.time} mốc thời gian.${extra}`);
       sfx('kill');
-      await zoom([], `${k.name} hạ gục ${v.name}`, `Còn ${G.time}/10 mốc thời gian.${extra}`, true);
+      await zoom([], `${k.name} hạ gục ${v.name}`, `Còn ${G.time}/${TIME_MAX} mốc thời gian.${extra}`, true);
       if (G.time <= 0) {
         G.over = true;
         G.panel = 'over';
@@ -3020,10 +3031,10 @@
     }
 
     function renderTop() {
-      const pips = Array.from({ length: 10 }, (_, i) => `<i class="pip${i < G.time ? '' : ' off'}"></i>`).join('');
+      const pips = Array.from({ length: TIME_MAX }, (_, i) => `<i class="pip${i < G.time ? '' : ' off'}"></i>`).join('');
       document.getElementById('top').innerHTML = `
         <div class="brand"><b>HUYẾT MẠCH</b> KHỞI NGUYÊN</div>
-        <div class="clock"><span class="lbl">${G.time}/10</span>${pips}</div>
+        <div class="clock"><span class="lbl">${G.time}/${TIME_MAX}</span>${pips}</div>
         <button class="tbtn" data-act="sound" aria-label="Chỉnh âm lượng">${MUTED ? 'TẮT' : '♪'}</button>
         <button class="tbtn" data-act="rules" aria-label="Luật chơi">?</button>
         <button class="tbtn" data-act="menu" aria-label="Menu">≡</button>`;
@@ -3149,7 +3160,7 @@
         <button class="opt" data-act="forge">Xưởng bài<small>Tự tạo lá bài và chèn ngay vào chồng bài đang chơi.</small></button>
         <button class="opt" data-act="rules">Luật chơi</button>
         <button class="opt" data-act="log">Nhật ký trận</button>
-        <button class="opt" data-act="sound">Âm lượng nhạc nền & tiếng động</button>
+        <button class="opt" data-act="sound">Âm lượng nhạc & tiếng động</button>
         <button class="opt" data-act="close">Tiếp tục</button></div></div></div>`;
       else if (G.panel === 'pass') {
         const p = cur();
@@ -3170,7 +3181,7 @@
         <div class="homehero"${homeImg() ? ` style="background-image:linear-gradient(rgba(10,14,11,.35),rgba(10,14,11,.85)),url('${esc(homeImg()).replace(/'/g, '%27')}');background-size:cover;background-position:center"` : ''}>
           <div class="kicker">Sinh tồn · chiến thuật · 56×86mm</div>
           <h1><b>HUYẾT MẠCH</b>KHỞI NGUYÊN</h1>
-          <p>Hạ gục đối thủ, chiếm Huyết Thanh Khởi Nguyên và giữ tới hết 10 mốc thời gian.</p>
+          <p>Hạ gục đối thủ, chiếm Huyết Thanh Khởi Nguyên và giữ tới hết ${TIME_MAX} mốc thời gian.</p>
           <div style="font-size:9.5px;color:#9eb5a4;word-break:break-all">Ảnh nền hiện tại: ${esc(bgLabel)}</div>
         </div>
         <button class="homebtn" data-act="mode" data-v="solo">⚔ CHẾ ĐỘ SOLO (MÁY)<small>Đấu đơn cùng các đối thủ máy</small></button>
@@ -3333,21 +3344,14 @@
     }
 
     function adminHTML() {
-      const tracks = [
-        ['music1', 'Nhạc nền 1 · Phát ngẫu nhiên'],
-        ['music2', 'Nhạc nền 2 · Phát ngẫu nhiên'],
-        ['music3', 'Nhạc nền 3 · Phát ngẫu nhiên']
-      ];
-      const trackBlocks = tracks.map(([key, label]) => {
-        const curPath = MEDIA[key] || '';
-        return `<div class="admin-item">
+      const trackBlock = (key, label) => `<div class="admin-item">
           <b>${label}</b>
           ${pathLine('File mặc định', gameAudPath(key), 'aud')}
-          <input data-media="${key}" value="${esc(curPath)}" placeholder="Thay bằng tên file khác hoặc URL (để trống = dùng file mặc định)" style="width:100%;box-sizing:border-box;margin-bottom:5px">
+          <input data-media="${key}" value="${esc(MEDIA[key] || '')}" placeholder="Thay bằng tên file khác hoặc URL (để trống = dùng file mặc định)" style="width:100%;box-sizing:border-box;margin-bottom:5px">
           ${upBlock('bgm:' + key, 'Tải nhạc thay thế (ưu tiên):', 'audio/*')}
           <button class="opt" style="margin-top:4px" data-act="musicplay" data-v="${key}">▶ Phát thử</button>
         </div>`;
-      }).join('');
+      const climaxBlocks = CLIMAX_KEYS.map((key, i) => trackBlock(key, `Nhạc cao trào ${i + 1} · Chọn ngẫu nhiên`)).join('');
 
       const names = adminCardNames();
       const terNames = ALL_TER.map(t => t.name);
@@ -3390,7 +3394,7 @@
         '', '# ĐỊA HÌNH (ảnh .png)',
         ...terNames.map(n => `${TER_DIR[n]}/${slugName(n)}\t${n}`),
         '', `# NHẠC GAME (${dirAud}/${GAME_DIR}/)`,
-        ...Object.entries(GAME_AUD_FILE).map(([k, f]) => `${f}\t${{ music1: 'Nhạc nền 1', music2: 'Nhạc nền 2', music3: 'Nhạc nền 3', climax: 'Cao trào' }[k]}`),
+        ...MUSIC_KEYS.map((k, i) => `${GAME_AUD_FILE[k]}\t${i ? 'Nhạc cao trào ' + i : 'Nhạc môi trường'}`),
         ...sfxKeys.map(k => `${k}.mp3\t${GAME_SFX_LABEL[k] || SFX_LABEL[k]}`),
         '', `# ẢNH GAME (${dirImg}/${GAME_DIR}/)`,
         ...Object.entries(GAME_IMG_FILE).map(([k, f]) => `${f}\t${k === 'home' ? 'Ảnh màn hình chính' : k === 'background2' ? 'Ảnh nền bàn chơi Map 2 9:16' : 'Ảnh nền bàn chơi 9:16'}`)
@@ -3440,21 +3444,11 @@
           ${upBlock('home', 'Tải ảnh thay thế (ưu tiên):', 'image/*')}
         </div>
 
-        <h3>Nhạc nền</h3>
-        ${trackBlocks}
+        <h3>Nhạc môi trường</h3>
+        ${trackBlock(AMBIENT_KEY, 'Nhạc môi trường · Phát lặp trong ván')}
 
-        <h3>Âm thanh cao trào (còn 2 mốc thời gian)</h3>
-        <div class="admin-item">
-          <b>Mã nhạc cao trào & tên file</b>
-          ${pathLine('File mặc định', gameAudPath('climax'), 'aud')}
-          <div class="f2" style="margin-bottom:5px">
-            <input data-media="climaxCode" value="${esc(MEDIA.climaxCode || 'CLX-02M')}" placeholder="Mã nhạc (VD: CLX-02M)">
-            <input data-media="climaxName" value="${esc(MEDIA.climaxName || '')}" placeholder="Tên hiển thị">
-          </div>
-          <input data-media="climax" value="${esc(MEDIA.climax || '')}" placeholder="Thay bằng tên file khác hoặc URL (để trống = file mặc định)" style="width:100%;box-sizing:border-box">
-          ${upBlock('bgm:climax', 'Tải nhạc thay thế (ưu tiên):', 'audio/*')}
-          <button class="opt" style="margin-top:4px" data-act="musicplay" data-v="climax">▶ Phát thử</button>
-        </div>
+        <h3>Nhạc cao trào (còn ${CLIMAX_AT} mốc thời gian)</h3>
+        ${climaxBlocks}
 
         <h3>Âm thanh hiệu ứng game</h3>
         <div class="admin-note" style="margin-bottom:5px">Mỗi vũ khí, trang bị, phương tiện và từng loại Huyết Thanh đã có hiệu ứng âm thanh tổng hợp riêng. Khi chưa tải MP3/OGG/WAV, game tự phát âm thanh tích hợp; khi có file riêng, file tải lên sẽ được ưu tiên thay thế.</div>
@@ -3478,7 +3472,7 @@
         <input type="range" min="0" max="100" step="5" value="${Math.round(VOL[k] * 100)}" data-vol="${k}"></label>`;
       return `<div class="scrim" data-act="close"><div class="panel" data-stop>
         <div class="row"><h2 style="flex:1">Âm thanh</h2><button class="tbtn" data-act="close">✕</button></div>
-        ${row('music', 'Nhạc nền')}
+        ${row('music', 'Nhạc môi trường & cao trào')}
         ${row('sfx', 'Tiếng động')}
         <button class="opt" style="width:100%;margin-top:12px" data-act="mute">${MUTED ? 'Đang tắt toàn bộ âm thanh — bấm để bật lại' : 'Tắt toàn bộ âm thanh'}</button>
         <button class="btn" style="width:100%;margin-top:10px" data-act="close">Đóng</button>
@@ -3504,7 +3498,7 @@
       return `<div class="scrim" data-act="close"><div class="panel" data-stop>
         <div class="kicker">Chế độ: ${esc(modeLabel(G.mode))}</div>
         <h1 class="title-xl"><b>THIẾT LẬP</b>TRẬN ĐẤU</h1>
-        <p style="margin-top:8px">Thả xí ngầu xuống bản đồ, di chuyển tới các ô có chấm xanh rồi rút bài, hạ đối thủ và giữ Huyết Thanh Khởi Nguyên đến hết 10 mốc thời gian.</p>
+        <p style="margin-top:8px">Thả xí ngầu xuống bản đồ, di chuyển tới các ô có chấm xanh rồi rút bài, hạ đối thủ và giữ Huyết Thanh Khởi Nguyên đến hết ${TIME_MAX} mốc thời gian.</p>
         <h3>Chọn bản đồ</h3><div class="seg sm">${Object.entries(MAPS).map(([k, m]) => `<button class="${s.map === +k ? 'on' : ''}" data-act="nmap" data-v="${k}">${m.name}</button>`).join('')}</div>
         <h3>Tổng số người chơi</h3><div class="seg">${nb}</div>
         <h3>Người chơi thật (còn lại là máy)</h3><div class="seg">${hb}</div>
@@ -3524,7 +3518,7 @@
       const rows = G.players.slice().sort((a, b) => b.kills - a.kills)
         .map(p => `<div><span style="color:${p.color}">${esc(p.name)} · ${esc(p.char.name)}</span><span>${p.kills} hạ · ${p.deaths} bị hạ</span></div>`).join('');
       return `<div class="scrim"><div class="panel" style="text-align:center">
-        <div class="kicker">Hết 10 mốc thời gian · ${esc(modeLabel(G.mode))}</div>
+        <div class="kicker">Hết ${TIME_MAX} mốc thời gian · ${esc(modeLabel(G.mode))}</div>
         <div style="display:flex;justify-content:center;margin:8px 0">${cardHTML({ k: 'serum' }, 110)}</div>
         <h2 style="color:${w ? w.color : 'inherit'}">${w ? esc(w.name) + ' chiến thắng' : 'Không ai thắng'}</h2>
         <p>${w ? 'Người sở hữu Huyết Thanh Khởi Nguyên khi chạm mốc hết giờ.' : ''}</p>
@@ -3770,7 +3764,7 @@
           MUTED = !MUTED;
           try { localStorage.setItem('hmkn-mute', MUTED ? '1' : '0'); } catch (e) {}
           if (MUTED) { stopBgm(); LIVE.forEach(x => x.pause()); LIVE.clear(); if (SG) SG.gain.value = 0; }
-          else { applyVolume(); sfx('pistol'); playRandomBgm(); }
+          else { applyVolume(); sfx('pistol'); resumeMusic(); }
           render();
           break;
         case 'zoomskip': if (zoomDone) zoomDone(); break;
@@ -3803,8 +3797,7 @@
           if (el) MEDIA[v] = el.value.trim();
           if (MUTED) { toast('Đang tắt tiếng'); break; }
           const o = { onPlay: u => toast('Đang phát: ' + (isLocalUrl(u) ? 'tệp đã tải lên' : u)), onFail: () => toast('Chưa có file: ' + gameAudPath(v)) };
-          if (BGM_KEYS.includes(v)) startBgm(v, o);
-          else { stopBgm(); playChain(bgmList(v), { ...o, bus: 'music' }); }
+          startBgm(v, o);
           break;
         }
         case 'sfxplay': {
@@ -3827,7 +3820,8 @@
         case 'tosetup': {
           RUN++;
           const s = G.setup, m = G.mode;
-          G = { id: RUN, started: false, map: buildMap(s.map), players: [], deck: [], discard: [], time: 10, serum: null, log: [], panel: 'setup', prevPanel: null, setup: s, mode: m, discovered: [] };
+          G = { id: RUN, started: false, map: buildMap(s.map), players: [], deck: [], discard: [], time: TIME_MAX, serum: null, log: [], panel: 'setup', prevPanel: null, setup: s, mode: m, discovered: [] };
+          if (bgmAudio) playAmbient();
           render();
           break;
         }
@@ -4068,7 +4062,7 @@
       names.forEach(n => { img(cardImgList(n)); aud(cardAudList(n)); });
       ALL_TER.forEach(t => img(cardImgList(t.name)));
       img(bg2List());
-      [...BGM_KEYS, 'climax'].forEach(k => aud(bgmList(k)));
+      MUSIC_KEYS.forEach(k => aud(bgmList(k)));
       [...Object.keys(GAME_SFX_LABEL), ...Object.keys(SFX_LABEL)].forEach(k => aud([DB.urls['sfx:' + k], gameAudPath(k)]));
       return tasks;
     }
