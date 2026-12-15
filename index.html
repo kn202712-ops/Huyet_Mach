@@ -876,6 +876,14 @@
     #zoom .zc .cardcol { width: 185px; }
     #zoom .zc .cardcol:only-child { width: 370px; }
     #zoom .black-box { max-width: 370px; flex: none; }
+    #zoom .hero { display: flex; flex-direction: column; align-items: center; gap: 12px; flex: none; }
+    .hero-turn { font: 800 30px/1.1 var(--f-display); letter-spacing: .05em; color: var(--pc); text-shadow: 0 3px 0 #000; text-align: center; }
+    .hero-card { width: 300px; height: 432px; box-sizing: border-box; border: 3px solid var(--pc); border-radius: 16px; background: linear-gradient(170deg, #243029, #101512) center / cover no-repeat; box-shadow: 0 0 36px var(--pc); display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; position: relative; animation: heroin .45s cubic-bezier(.2, 1.3, .4, 1); }
+    .hero-mono { position: absolute; inset: 0; display: grid; place-items: center; font: 800 110px/1 var(--f-display); color: var(--pc); }
+    .hero-name { position: relative; font: 800 28px/1.1 var(--f-display); text-align: center; padding: 10px; background: rgba(0, 0, 0, .7); color: var(--ink); }
+    .hero-quote { position: relative; max-width: 350px; background: var(--paper); color: var(--paper-ink); border-radius: 14px; padding: 12px 16px; font: 700 18px/1.4 var(--f-body); text-align: center; text-wrap: balance; animation: zin .3s .3s ease-out backwards; }
+    .hero-quote::before { content: ''; position: absolute; left: 50%; top: -9px; margin-left: -10px; border: 10px solid transparent; border-top: 0; border-bottom-color: var(--paper); }
+    @keyframes heroin { from { transform: scale(.25); opacity: 0; } }
     .mcards { align-items: flex-start; }
     .mcards .cardcol { width: 180px; cursor: default; }
     .mcards .cardcol[data-act] { cursor: pointer; }
@@ -1158,8 +1166,8 @@
     try { MUTED = localStorage.getItem('hmkn-mute') === '1'; } catch (e) {}
 
     /* Âm lượng riêng cho nhạc và tiếng động (0 → 1) */
-    const VOL = { music: .7, sfx: .4 };
-    try { const v = JSON.parse(localStorage.getItem('hmkn-vol') || '{}'); ['music', 'sfx'].forEach(k => { if (v[k] >= 0 && v[k] <= 1) VOL[k] = +v[k]; }); } catch (e) {}
+    const VOL = { music: .7, sfx: .4, voice: 1 };
+    try { const v = JSON.parse(localStorage.getItem('hmkn-vol') || '{}'); ['music', 'sfx', 'voice'].forEach(k => { if (v[k] >= 0 && v[k] <= 1) VOL[k] = +v[k]; }); } catch (e) {}
     const LIVE = new Set();   // các tệp âm thanh đang phát
     const CACHE = {};         // đường dẫn gốc → bản đã tải sẵn (blob)
     const ORIG = {};          // blob → đường dẫn gốc
@@ -1422,6 +1430,95 @@
       playChain(cardAudList(c.name), { onFail: () => sfx(cardSnd(c)) });
     }
 
+    /* ===================== CÂU THOẠI ĐẶC TRƯNG KHI TỚI LƯỢT ===================== */
+    const QUOTES = {
+      thep: 'Thép không biết đau. Ta cũng vậy.',
+      xathu: 'Ngươi sẽ không nghe thấy phát súng kết liễu mình.',
+      bacsi: 'Còn thở là còn cứu được. Kể cả chính tôi.',
+      cuop: 'Giờ của ngươi? Từ nay là của ta!',
+      dote: 'Lại đây. Lưỡi dao của ta đang đói.',
+      trinhsat: 'Ta đã đi trước ngươi hai bước rồi.',
+      chatno: 'Ba, hai, một... Bùm!',
+      bongma: 'Đừng tìm ta. Ta ở ngay sau lưng ngươi.',
+      phelieu: 'Đồ ngươi vứt đi, là mạng sống của ta.',
+      chihuy: 'Đánh ta một, ta trả mười!'
+    };
+    const quoteOf = c => (MEDIA.quote && MEDIA.quote[c.id]) || QUOTES[c.id] || '';
+
+    function duckMusic(on) {
+      if (!bgmAudio) return;
+      bgmAudio._base = on ? .12 : .45;
+      setAudioVol(bgmAudio);
+    }
+
+    // Phát giọng của nhân vật: tệp âm thanh đã chèn → giọng đọc tiếng Việt của máy (nếu có) → chỉ hiện chữ
+    function speakLine(char, done) {
+      let audio = null, utter = null, stopped = false;
+      const timers = [];
+      const after = (ms, f) => timers.push(setTimeout(f, ms));
+      const stop = () => {
+        if (stopped) return;
+        stopped = true;
+        timers.forEach(clearTimeout);
+        if (audio) { audio.pause(); LIVE.delete(audio); }
+        if (utter) window.speechSynthesis.cancel();
+        duckMusic(false);
+      };
+      const finish = ms => after(ms, () => done());
+      const readAloud = () => {
+        const ss = window.speechSynthesis;
+        const voice = ss && ss.getVoices().find(v => /^vi/i.test(v.lang));
+        if (MUTED || !voice || !(VOL.voice > 0)) { finish(2200); return; }
+        utter = new SpeechSynthesisUtterance(quoteOf(char));
+        utter.voice = voice;
+        utter.lang = voice.lang;
+        utter.volume = VOL.voice;
+        utter.onend = utter.onerror = () => { if (!stopped) finish(500); };
+        duckMusic(true);
+        ss.cancel();
+        ss.speak(utter);
+        after(8000, done);
+      };
+      if (MUTED) { finish(2200); return stop; }
+      const track = a => {
+        if (!a) return;
+        if (stopped) { a.pause(); return; }
+        audio = a;
+        duckMusic(true);
+        a.addEventListener('ended', () => { if (!stopped) finish(500); });
+        a.addEventListener('playing', () => after(12000, done), { once: true });
+        // Trình duyệt chặn tự phát → không bắt người chơi chờ
+        after(3500, () => { if (a.paused && !a.currentTime) done(); });
+      };
+      track(playChain(cardAudList(char.name), { bus: 'voice', volume: 1, alive: () => !stopped, onSwap: track, onFail: readAloud }));
+      return stop;
+    }
+
+    // Phóng to nhân vật tới lượt và cho nhân vật nói. Chạm màn hình để bỏ qua.
+    async function turnIntro(p, preview = false) {
+      const z = document.getElementById('zoom'), c = p.char, r = RUN;
+      const art = cardImg(c.name);
+      z.innerHTML = `<div class="hero" style="--pc:${p.color}">
+          <div class="hero-turn">${preview ? 'Xem thử câu thoại' : p.name === 'Bạn' ? 'Lượt của bạn' : 'Lượt của ' + esc(p.name)}</div>
+          <div class="hero-card"${art ? ` style="background-image:url('${esc(art).replace(/'/g, '%27')}')"` : ''}>
+            ${art ? '' : `<div class="hero-mono">${esc(c.mono)}</div>`}
+            <div class="hero-name">${esc(c.name)}</div>
+          </div>
+          <div class="hero-quote">“${esc(quoteOf(c))}”</div>
+          <div class="sub">Chạm để bỏ qua</div>
+        </div>`;
+      z.hidden = false;
+      let stop = null;
+      await new Promise(res => {
+        zoomDone = res;
+        stop = speakLine(c, res);
+      });
+      stop();
+      zoomDone = null;
+      z.hidden = true;
+      if (!preview && r !== RUN) throw new Abort();
+    }
+
     function sfx(k) {
       if (MUTED || !SFX[k]) return;
       playChain([DB.urls['sfx:' + k], gameAudPath(k)], { onFail: () => synthSfx(k) });
@@ -1472,7 +1569,8 @@
       audDir: './assets/nhac',
       home: '',
       climax: '',
-      card: {}
+      card: {},
+      quote: {}
     };
     try { MEDIA = { ...MEDIA, ...JSON.parse(localStorage.getItem('hmkn-media') || '{}'), card: { ...(JSON.parse(localStorage.getItem('hmkn-media') || '{}').card || {}) } }; } catch (e) {}
     if (!MEDIA.imgDir || MEDIA.imgDir === '/assets/anh') MEDIA.imgDir = './assets/anh';
@@ -2023,6 +2121,8 @@
         G.viewer = G.cur;
       }
 
+      render();
+      await turnIntro(p);   // đồng hồ 30 giây chỉ chạy sau khi nói xong
       startTurnTimer(p);
       log(`Lượt của ${p.name}.${p.human ? ' Bạn có 30 giây.' : ''}`);
       render();
@@ -3289,6 +3389,11 @@
 
     function collectMedia() {
       document.querySelectorAll('[data-media]').forEach(x => { MEDIA[x.dataset.media] = x.value.trim(); });
+      MEDIA.quote = MEDIA.quote || {};
+      document.querySelectorAll('[data-quote]').forEach(x => {
+        const v = x.value.trim(), id = x.dataset.quote;
+        if (v && v !== QUOTES[id]) MEDIA.quote[id] = v; else delete MEDIA.quote[id];
+      });
       MEDIA.card = MEDIA.card || {};
       document.querySelectorAll('[data-cimg]').forEach(inp => {
         const nm = inp.dataset.cimg;
@@ -3410,6 +3515,16 @@
           Thứ tự ưu tiên: <strong>Tệp tải lên</strong> → Tên file nhập tay → File theo mã tên → Hình/âm mặc định của game.</div>
         </div>
 
+        <h3>Câu thoại đặc trưng của nhân vật</h3>
+        <div class="admin-note" style="margin-bottom:5px">Chèn tệp ghi âm (MP3/OGG/WAV/M4A) cho từng nhân vật. Tới lượt ai, nhân vật đó được phóng to và nói câu thoại. Chưa có tệp thì game dùng giọng đọc tiếng Việt của máy (nếu có), nếu không chỉ hiện chữ. Sửa chữ xong nhớ bấm <strong>Lưu cấu hình</strong>.</div>
+        <div style="max-height:360px;overflow:auto">${CHARS.map(c => `<div class="admin-item">
+          <b>${esc(c.name)} <span class="slug">${esc(slugName(c.name))}</span></b>
+          <input data-quote="${c.id}" value="${esc(quoteOf(c))}" placeholder="${esc(QUOTES[c.id])}" style="width:100%;box-sizing:border-box;margin:4px 0">
+          ${pathLine('File mặc định', defAudPath(c.name), 'aud')}
+          ${upBlock('aud:' + c.name, 'Chèn âm thanh câu thoại:', 'audio/*')}
+          <button class="opt" style="margin-top:4px" data-act="voiceplay" data-v="${c.id}">▶ Xem thử</button>
+        </div>`).join('')}</div>
+
         <h3>Thư mục lưu trữ</h3>
         <div class="admin-item">
           <b>Thư mục ảnh & thư mục nhạc</b>
@@ -3474,6 +3589,7 @@
         <div class="row"><h2 style="flex:1">Âm thanh</h2><button class="tbtn" data-act="close">✕</button></div>
         ${row('music', 'Nhạc môi trường & cao trào')}
         ${row('sfx', 'Tiếng động')}
+        ${row('voice', 'Giọng thoại nhân vật')}
         <button class="opt" style="width:100%;margin-top:12px" data-act="mute">${MUTED ? 'Đang tắt toàn bộ âm thanh — bấm để bật lại' : 'Tắt toàn bộ âm thanh'}</button>
         <button class="btn" style="width:100%;margin-top:10px" data-act="close">Đóng</button>
       </div></div>`;
@@ -3754,7 +3870,7 @@
       const t = e.target.closest('[data-act]');
       if (!t) return;
       const a = t.dataset.act, v = t.dataset.v;
-      if (!['hand', 'zoomskip', 'fplay', 'mute', 'cell', 'ride', 'atk', 'seat', 'musicplay', 'sfxplay'].includes(a)) sfx('tap');
+      if (!['hand', 'zoomskip', 'fplay', 'mute', 'cell', 'ride', 'atk', 'seat', 'musicplay', 'sfxplay', 'voiceplay'].includes(a)) sfx('tap');
 
       switch (a) {
         case 'sound':
@@ -3798,6 +3914,12 @@
           if (MUTED) { toast('Đang tắt tiếng'); break; }
           const o = { onPlay: u => toast('Đang phát: ' + (isLocalUrl(u) ? 'tệp đã tải lên' : u)), onFail: () => toast('Chưa có file: ' + gameAudPath(v)) };
           startBgm(v, o);
+          break;
+        }
+        case 'voiceplay': {
+          collectMedia();
+          const ch = CHARS.find(x => x.id === v);
+          if (ch) turnIntro({ name: ch.name, color: '#38d77f', char: ch }, true);
           break;
         }
         case 'sfxplay': {
