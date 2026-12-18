@@ -700,6 +700,22 @@
       white-space: nowrap;
     }
 
+    /* Dòng báo nhỏ khi thiếu dung lượng: nằm sát mép trên, ngay dưới thanh tiêu đề, không nhận chạm */
+    #memnote {
+      z-index: 39;
+      left: 50%;
+      top: 41px;
+      transform: translateX(-50%);
+      white-space: nowrap;
+      padding: 2px 8px;
+      border-radius: 0 0 6px 6px;
+      background: rgba(20, 14, 6, .72);
+      color: #f1c767;
+      font: 600 9.5px/1.25 var(--f-body);
+      text-align: center;
+      pointer-events: none;
+    }
+
     /* Giao diện trang chủ, chế độ chơi, 4 trang tra cứu thẻ bài 56x86mm và quản trị */
     .homehero {
       padding: 14px 12px;
@@ -960,6 +976,7 @@
         <div id="layer"></div>
         <div id="zoom" class="scrim" data-act="zoomskip" hidden></div>
         <div id="toast" class="abs" hidden></div>
+        <div id="memnote" class="abs" role="status" aria-live="polite" hidden></div>
         <div id="loader">
           <h1><b>HUYẾT MẠCH</b>KHỞI NGUYÊN</h1>
           <div class="st" id="load-st" aria-live="polite">Đang chuẩn bị tài nguyên…</div>
@@ -4269,7 +4286,7 @@
       if (!file) return;
       collectMedia();
       const ok = await idbPut(key, file);
-      if (!ok) { toast('Không lưu được tệp vào bộ nhớ trình duyệt'); return; }
+      if (!ok) { toast('Không lưu được tệp vào bộ nhớ trình duyệt'); memNote('Bộ nhớ trình duyệt đầy hoặc bị chặn: không lưu được tệp vừa chọn.'); return; }
       if (DB.urls[key]) URL.revokeObjectURL(DB.urls[key]);
       DB.urls[key] = URL.createObjectURL(file);
       if (key.startsWith('skin:')) { const [, nm, n] = key.split(':'); MEDIA.skin = MEDIA.skin || {}; MEDIA.skin[nm] = +n; saveMedia(); }
@@ -4320,7 +4337,22 @@
       });
     }
 
-    // Kết quả: 'ok' đã tải đủ · 'missing' không có tệp · 'fail' lỗi mạng (cần tải lại) · 'skip' trình duyệt tự nạp sau
+    // Lỗi do hết bộ nhớ / dung lượng thiết bị
+    const isNoSpace = e => !!e && (e.name === 'QuotaExceededError' || e.name === 'RangeError' || /quota|memory|space|storage/i.test(String(e.message || '')));
+    // Dung lượng trống còn lại (byte), null nếu trình duyệt không cho biết
+    async function storageLeft() {
+      try { const e = await navigator.storage.estimate(); return e.quota ? e.quota - (e.usage || 0) : null; } catch (x) { return null; }
+    }
+    let memNoteT = 0;
+    function memNote(msg) {
+      const el = document.getElementById('memnote');
+      el.textContent = msg || 'Bộ nhớ gần đầy: ảnh sẽ tải khi cần, có thể hơi chậm.';
+      el.hidden = false;
+      clearTimeout(memNoteT);
+      memNoteT = setTimeout(() => { el.hidden = true; }, 12000);
+    }
+
+    // Kết quả: 'ok' đã tải đủ · 'missing' không có tệp · 'fail' lỗi mạng (cần tải lại) · 'nospace' hết dung lượng · 'skip' trình duyệt tự nạp sau
     async function loadFile(url, kind) {
       if (isLocalUrl(url) || CACHE[url]) return 'ok';
       if (!HTTP) return loadByElement(url, kind);
@@ -4336,6 +4368,7 @@
         ORIG[CACHE[url]] = url;
         return 'ok';
       } catch (e) {
+        if (isNoSpace(e)) return 'nospace';
         if (new URL(url, location.href).origin !== location.origin) return loadByElement(url, kind);
         return 'fail';
       }
@@ -4346,6 +4379,7 @@
       for (const u of task.list) {
         if (!u) continue;
         const r = await loadFile(u, task.kind);
+        if (r === 'nospace') return 'nospace';
         if (r === 'fail') return false;
         if (r === 'ok') { AVAIL[u] = true; return true; }
         if (r === 'missing') AVAIL[u] = false;
@@ -4367,57 +4401,77 @@
       return tasks;
     }
 
+    // Tải dần ở nền: ảnh trước (2 ảnh một lúc), âm thanh sau. Hết dung lượng thì dừng và báo nhỏ;
+    // ảnh chưa tải vẫn hiện khi cần nhờ cơ chế tải theo yêu cầu của trình duyệt.
+    let trickleFull = false;
+    async function trickle(tasks) {
+      if (trickleFull) return;
+      const left = await storageLeft();
+      if (left !== null && left < 40 * 1024 * 1024) { trickleFull = true; memNote(); return; }
+      const failed = [];
+      const run = async (list, n) => {
+        let i = 0;
+        await Promise.all(Array.from({ length: n }, async () => {
+          while (i < list.length && !trickleFull) {
+            const r = await loadTask(list[i++]);
+            if (r === 'nospace') { trickleFull = true; memNote(); }
+            else if (r === false) failed.push(list[i - 1]);
+            await new Promise(ok => setTimeout(ok, 80));   // nhường mạng và CPU cho ván chơi
+          }
+        }));
+      };
+      await run(tasks.filter(t => t.kind === 'img'), 2);
+      await run(tasks.filter(t => t.kind !== 'img'), 1);
+      if (failed.length && !trickleFull) {
+        const again = () => trickle(failed.splice(0));
+        window.addEventListener('online', again, { once: true });
+        setTimeout(again, 30000);
+      }
+    }
+
     async function preload() {
       const loader = document.getElementById('loader'), st = document.getElementById('load-st'), bar = document.getElementById('load-bar'), btn = document.getElementById('load-btn');
       const behind = ['top', 'bottom', 'seats', 'map', 'layer'].map(id => document.getElementById(id));
       behind.forEach(el => { el.inert = true; });
       await idbLoadAll().catch(() => {});
 
-      // Ảnh nền của màn hình tải được tải trước tiên
+      // Chỉ tải trước 2 ảnh bắt buộc: màn hình chính và nền bàn chơi. Mọi ảnh khác tải dần.
       const home = { kind: 'img', list: [DB.urls['home'], MEDIA.home ? joinPath(MEDIA.imgDir, MEDIA.home) : '', gameImgPath('home')] };
-      let queue = (await loadTask(home)) ? [] : [home];
-      const bg = home.list.find(u => u && AVAIL[u] === true);
-      if (bg) { loader.style.backgroundImage = `url('${(CACHE[bg] || bg).replace(/'/g, '%27')}')`; loader.classList.add('hasart'); }
-      queue = queue.concat(buildTasks());
-
-      const total = queue.length;
+      const table = { kind: 'img', list: [DB.urls['bg'], MEDIA.background ? joinPath(MEDIA.imgDir, MEDIA.background) : '', gameImgPath('background')] };
+      const crit = [home, table];
       let done = 0;
       const show = () => {
-        const pc = Math.floor(done / total * 100);
+        const pc = Math.floor(done / crit.length * 100);
         bar.style.width = pc + '%';
         btn.textContent = `Đang tải… ${pc}%`;
-        st.textContent = `Đang tải hình ảnh và âm thanh: ${done}/${total}`;
+        st.textContent = `Đang tải ảnh nền: ${done}/${crit.length}`;
       };
-      const run = async () => {
-        const failed = [];
-        let next = 0;
-        btn.disabled = true;
+      btn.disabled = true;
+      show();
+      let noSpace = false;
+      for (const t of crit) {
+        const r = await loadTask(t);
+        if (r === 'nospace') noSpace = true;
+        done++;
         show();
-        await Promise.all(Array.from({ length: 8 }, async () => {
-          while (next < queue.length) {
-            const task = queue[next++];
-            if (await loadTask(task)) { done++; show(); } else failed.push(task);
-          }
-        }));
-        queue = failed;
-        btn.disabled = false;
-        if (failed.length) {
-          st.textContent = `Còn ${failed.length} mục chưa tải được. Kiểm tra mạng rồi bấm tải lại.`;
-          btn.textContent = 'Tải lại';
-          btn.onclick = run;
-          return;
+        if (t === home) {
+          const bg = home.list.find(u => u && AVAIL[u] === true);
+          if (bg) { loader.style.backgroundImage = `url('${(CACHE[bg] || bg).replace(/'/g, '%27')}')`; loader.classList.add('hasart'); }
         }
-        st.textContent = 'Đã tải xong toàn bộ tài nguyên.';
-        btn.textContent = 'Vào game';
-        btn.onclick = () => {
-          if (!MUTED) ac();
-          behind.forEach(el => { el.inert = false; });
-          loader.remove();
-          sfx('tap');
-        };
-        render();
+      }
+      bar.style.width = '100%';
+      st.textContent = 'Các ảnh còn lại sẽ tải dần trong lúc chơi.';
+      btn.textContent = 'Vào game';
+      btn.disabled = false;
+      btn.onclick = () => {
+        if (!MUTED) ac();
+        behind.forEach(el => { el.inert = false; });
+        loader.remove();
+        sfx('tap');
+        if (noSpace) { trickleFull = true; memNote(); }
       };
-      await run();
+      render();
+      trickle(buildTasks());
     }
 
     window.addEventListener('resize', fit);
