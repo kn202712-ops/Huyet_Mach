@@ -4401,28 +4401,35 @@
       return tasks;
     }
 
-    // Tải dần ở nền: ảnh trước (2 ảnh một lúc), âm thanh sau. Hết dung lượng thì dừng và báo nhỏ;
-    // ảnh chưa tải vẫn hiện khi cần nhờ cơ chế tải theo yêu cầu của trình duyệt.
-    let trickleFull = false;
-    async function trickle(tasks) {
-      if (trickleFull) return;
-      const left = await storageLeft();
-      if (left !== null && left < 40 * 1024 * 1024) { trickleFull = true; memNote(); return; }
-      const failed = [];
-      const run = async (list, n) => {
+    // Chia tài nguyên làm 2 nửa: 50% đầu tải trước (có thanh tiến trình) → vào game → 50% còn lại tải nền.
+    // Khi đã tải xong toàn bộ thì không gọi tải lại nữa (allDone); tệp đã có trong CACHE không bao giờ bị fetch lại.
+    let trickleFull = false, allDone = false, trickleBusy = false;
+    async function runTasks(list, imgN, audN, failed) {
+      const run = async (items, n) => {
         let i = 0;
         await Promise.all(Array.from({ length: n }, async () => {
-          while (i < list.length && !trickleFull) {
-            const r = await loadTask(list[i++]);
+          while (i < items.length && !trickleFull) {
+            const t = items[i++];
+            const r = await loadTask(t);
             if (r === 'nospace') { trickleFull = true; memNote(); }
-            else if (r === false) failed.push(list[i - 1]);
-            await new Promise(ok => setTimeout(ok, 80));   // nhường mạng và CPU cho ván chơi
+            else if (r === false) failed.push(t);
+            await new Promise(ok => setTimeout(ok, 40));   // nhường mạng và CPU cho ván chơi
           }
         }));
       };
-      await run(tasks.filter(t => t.kind === 'img'), 2);
-      await run(tasks.filter(t => t.kind !== 'img'), 1);
-      if (failed.length && !trickleFull) {
+      await run(list.filter(t => t.kind === 'img'), imgN);
+      await run(list.filter(t => t.kind !== 'img'), audN);
+    }
+    async function trickle(tasks) {
+      if (allDone || trickleFull || trickleBusy) return;
+      const left = await storageLeft();
+      if (left !== null && left < 40 * 1024 * 1024) { trickleFull = true; memNote(); return; }
+      trickleBusy = true;
+      const failed = [];
+      await runTasks(tasks, 2, 1, failed);
+      trickleBusy = false;
+      if (!failed.length) { allDone = true; return; }           // đã đủ 100% → không tải lại nữa
+      if (!trickleFull) {                                       // chỉ thử lại những tệp bị lỗi mạng
         const again = () => trickle(failed.splice(0));
         window.addEventListener('online', again, { once: true });
         setTimeout(again, 30000);
@@ -4435,32 +4442,47 @@
       behind.forEach(el => { el.inert = true; });
       await idbLoadAll().catch(() => {});
 
-      // Chỉ tải trước 2 ảnh bắt buộc: màn hình chính và nền bàn chơi. Mọi ảnh khác tải dần.
+      // Toàn bộ tài nguyên: 2 ảnh bắt buộc (màn hình chính, nền bàn chơi) → ảnh còn lại → âm thanh
       const home = { kind: 'img', list: [DB.urls['home'], MEDIA.home ? joinPath(MEDIA.imgDir, MEDIA.home) : '', gameImgPath('home')] };
       const table = { kind: 'img', list: [DB.urls['bg'], MEDIA.background ? joinPath(MEDIA.imgDir, MEDIA.background) : '', gameImgPath('background')] };
-      const crit = [home, table];
-      let done = 0;
+      const rest = buildTasks();
+      const all = [home, table, ...rest.filter(t => t.kind === 'img'), ...rest.filter(t => t.kind !== 'img')];
+      const half = Math.max(2, Math.ceil(all.length / 2));
+      const first = all.slice(0, half), second = all.slice(half);   // 50% tải trước · 50% tải nền
+
+      let done = 0, noSpace = false;
       const show = () => {
-        const pc = Math.floor(done / crit.length * 100);
+        const pc = Math.floor(done / first.length * 100);
         bar.style.width = pc + '%';
         btn.textContent = `Đang tải… ${pc}%`;
-        st.textContent = `Đang tải ảnh nền: ${done}/${crit.length}`;
+        st.textContent = `Đang tải 50% tài nguyên đầu: ${done}/${first.length}`;
       };
       btn.disabled = true;
       show();
-      let noSpace = false;
-      for (const t of crit) {
-        const r = await loadTask(t);
-        if (r === 'nospace') noSpace = true;
-        done++;
-        show();
-        if (t === home) {
-          const bg = home.list.find(u => u && AVAIL[u] === true);
-          if (bg) { loader.style.backgroundImage = `url('${(CACHE[bg] || bg).replace(/'/g, '%27')}')`; loader.classList.add('hasart'); }
-        }
+      const failed = [];
+      // Ảnh màn hình chính tải trước để làm nền cho màn hình chờ
+      {
+        const r = await loadTask(home);
+        if (r === 'nospace') noSpace = true; else if (r === false) failed.push(home);
+        done++; show();
+        const bg = home.list.find(u => u && AVAIL[u] === true);
+        if (bg) { loader.style.backgroundImage = `url('${(CACHE[bg] || bg).replace(/'/g, '%27')}')`; loader.classList.add('hasart'); }
+      }
+      // Phần còn lại của nửa đầu: tải song song 4 tệp một lúc
+      {
+        const items = first.slice(1);
+        let i = 0;
+        await Promise.all(Array.from({ length: 4 }, async () => {
+          while (i < items.length && !noSpace) {
+            const t = items[i++];
+            const r = await loadTask(t);
+            if (r === 'nospace') noSpace = true; else if (r === false) failed.push(t);
+            done++; show();
+          }
+        }));
       }
       bar.style.width = '100%';
-      st.textContent = 'Các ảnh còn lại sẽ tải dần trong lúc chơi.';
+      st.textContent = 'Đã tải 50% đầu. 50% còn lại sẽ tự tải nền trong lúc chơi.';
       btn.textContent = 'Vào game';
       btn.disabled = false;
       btn.onclick = () => {
@@ -4471,7 +4493,8 @@
         if (noSpace) { trickleFull = true; memNote(); }
       };
       render();
-      trickle(buildTasks());
+      // Tải nền 50% còn lại (+ thử lại các tệp lỗi mạng ở nửa đầu). Xong hết thì allDone = true, không tải lại.
+      trickle([...failed, ...second]);
     }
 
     window.addEventListener('resize', fit);
