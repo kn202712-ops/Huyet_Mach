@@ -1698,7 +1698,7 @@
       if (url in AVAIL) return AVAIL[url] === true;
       AVAIL[url] = 'pending';
       const im = new Image();
-      im.onload = () => { AVAIL[url] = true; availChanged(true); };
+      im.onload = () => { AVAIL[url] = true; if (HTTP) loadFile(url, 'img').catch(() => {}); availChanged(true); };
       im.onerror = () => { AVAIL[url] = false; availChanged(false); };
       im.src = url;
       return false;
@@ -1707,7 +1707,7 @@
       if (!url || isLocalUrl(url) || url in AVAIL) return;
       AVAIL[url] = 'pending';
       let fin = false;
-      const set = v => { if (fin) return; fin = true; AVAIL[url] = v; availChanged(v); };
+      const set = v => { if (fin) return; fin = true; AVAIL[url] = v; if (v && HTTP) loadFile(url, 'aud').catch(() => {}); availChanged(v); };
       try {
         const a = new Audio();
         a.preload = 'metadata';
@@ -1898,6 +1898,9 @@
     async function zombieBite(p) {
       const z = p.pos && G.zombies.find(z => coord(z.cell) === coord(p.pos));
       if (!z) return;
+      const bigZ = `<div style="width:168px;height:258px"><div style="transform:scale(3);transform-origin:top left">${zCard(z)}</div></div>`;
+      sfx('kill');
+      await zoom([], `Thây ma số ${z.no} tấn công ${p.name}!`, `Ô ${coord(z.cell)}`, false, { html: bigZ, ms: 2200 });
       const defs = [...p.hand, ...p.slots].filter(c => c.k === 'def');
       if (defs.length) {
         const id = await chooseCard(p, defs, 'Thây ma cắn!', 'Chọn 1 lá thủ để chặn');
@@ -1910,10 +1913,9 @@
         G.discard.push(...p.hand, ...p.slots);
         p.hand = []; p.slots = []; p.pos = null;
         p.noAtk = p.noHeal = p.noCounter = false;
-      G.players.forEach(q => q.usedSurv = false); // lượt mới: được dùng lại 1 huyết thanh
         log(`Thây ma số ${z.no} cắn hạ ${p.name}.`);
         sfx('kill');
-        await zoom([], `Thây ma cắn hạ ${p.name}`, 'Không có lá thủ để chặn.', true);
+        await zoom([], `Thây ma cắn hạ ${p.name}`, 'Không có lá thủ để chặn.', true, { html: bigZ });
       }
       render();
     }
@@ -1946,12 +1948,16 @@
       G.discard.push(card);
       if (!ZCOND[z.c][1](st)) {
         log(`${p.name} đánh ${card.name} (${st} ST) nhưng thây ma số ${z.no} cần ${ZCOND[z.c][0]}.`);
-        toast(`Trượt: ${st} ST không khớp ${ZCOND[z.c][0]}`);
+        playCardSound(card);
+        await zoom([card], `${p.name} tấn công thây ma số ${z.no}`, `Trượt: ${st} ST không khớp ${ZCOND[z.c][0]}`);
       } else {
         G.zombies.splice(G.zombies.indexOf(z), 1);
         p.kills++;
         log(`${p.name} diệt thây ma số ${z.no} (${st} ST).`);
         sfx('kill');
+        playCardSound(card);
+        render();
+        await zoom([card], `${p.name} dùng ${card.name} · ${st} ST`, `Thây ma số ${z.no} đã bị tiêu diệt`, false, { ms: 2200, box: '<div style="color:#39ff14;border:3px solid #39ff14;border-radius:8px;padding:6px 16px;font-weight:800;font-size:24px;text-align:center;text-shadow:0 0 12px #39ff14;box-shadow:0 0 16px #39ff14;background:rgba(0,30,0,.8)">☣ HẠ GỤC THÂY MA</div>' });
         if (p.i === G.serum) {
           hunterReward(p);
           log(`Thợ săn ${p.name} rút 1 lá, cướp 1 mốc giờ. Còn ${G.time}.`);
@@ -2316,6 +2322,7 @@
       const p = cur();
       p.noHeal = false;
       p.noCounter = false;
+      G.players.forEach(q => q.usedSurv = false); // lượt mới: được dùng lại 1 huyết thanh
       p.reborn = false;
       G.buff = { range: 0, st: 0, unblock: false };
       G.attacked = false;
@@ -4024,6 +4031,7 @@
           ${upBlock('bg', 'Tải ảnh thay thế (ưu tiên):', 'image/*')}
           ${pathLine('Ảnh nền bàn chơi Map 2', gameImgPath('background2'), 'img')}
 ${pathLine('Ảnh nền bàn chơi Map 3', gameImgPath('background3'), 'img')}
+<button class="btn" data-act="clearcache">Xóa ảnh, âm thanh đã lưu và tải lại</button>
           ${upBlock('bg2', 'Tải ảnh nền Map 2:', 'image/*')}
         </div>
 
@@ -4389,6 +4397,7 @@ ${pathLine('Ảnh nền bàn chơi Map 3', gameImgPath('background3'), 'img')}
         case 'zoomskip': if (zoomDone) zoomDone(); break;
         case 'np': G.setup.n = +v; G.setup.h = Math.min(G.setup.h, +v); render(); break;
         case 'nh': G.setup.h = +v; render(); break;
+        case 'clearcache': cacheOp('readwrite', st => st.clear()).then(() => location.reload()); break;
         case 'nz': G.setup.z = +v; if (+v) { G.setup.map = 3; if (!G.started) G.map = buildMap(3); } render(); break;
         case 'zdie': openZombie(+v); break;
         case 'zshow': G.zread = true; render(); break;
@@ -4679,9 +4688,32 @@ ${pathLine('Ảnh nền bàn chơi Map 3', gameImgPath('background3'), 'img')}
     }
 
     // Kết quả: 'ok' đã tải đủ · 'missing' không có tệp · 'fail' lỗi mạng (cần tải lại) · 'nospace' hết dung lượng · 'skip' trình duyệt tự nạp sau
+    let cacheDB;
+    const cacheOpen = () => cacheDB || (cacheDB = new Promise(res => {
+      try {
+        const rq = indexedDB.open('hmkn-cache', 1);
+        rq.onupgradeneeded = () => rq.result.createObjectStore('f');
+        rq.onsuccess = () => res(rq.result);
+        rq.onerror = () => res(null);
+      } catch (e) { res(null); }
+    }));
+    async function cacheOp(mode, run) {
+      try {
+        const db = await cacheOpen();
+        if (!db) return null;
+        return await new Promise(res => {
+          const tx = db.transaction('f', mode), rq = run(tx.objectStore('f'));
+          tx.oncomplete = () => res(rq.result);
+          tx.onerror = tx.onabort = () => res(null);
+        });
+      } catch (e) { return null; }
+    }
     async function loadFile(url, kind) {
       if (isLocalUrl(url) || CACHE[url]) return 'ok';
       if (!HTTP) return loadByElement(url, kind);
+      const key = new URL(url, location.href).href;
+      const saved = await cacheOp('readonly', st => st.get(key));
+      if (saved) { CACHE[url] = URL.createObjectURL(saved); ORIG[CACHE[url]] = url; return 'ok'; }
       try {
         const r = await fetch(url);   // không giới hạn thời gian: mạng chậm vẫn chờ tải đủ
         if ([403, 404, 410].includes(r.status)) return 'missing';
@@ -4690,6 +4722,7 @@ ${pathLine('Ảnh nền bàn chơi Map 3', gameImgPath('background3'), 'img')}
         let blob = await r.blob();
         const type = MIME[url.split(/[?#]/)[0].split('.').pop().toLowerCase()];
         if (type && !/^(image|audio)\//.test(blob.type)) blob = new Blob([blob], { type });
+        await cacheOp('readwrite', st => st.put(blob, key));
         CACHE[url] = URL.createObjectURL(blob);
         ORIG[CACHE[url]] = url;
         return 'ok';
@@ -4722,6 +4755,8 @@ ${pathLine('Ảnh nền bàn chơi Map 3', gameImgPath('background3'), 'img')}
       CHARS.forEach(c => { aud(voiceAudList(c, 1)); aud(voiceAudList(c, 2)); });
       ALL_TER.forEach(t => img(cardImgList(t.name)));
       img(bg2List());
+      img([DB.urls['bg3'], gameImgPath('background3')]);
+      TER3.forEach(t => img([joinPath(MEDIA.imgDir, 'map3/' + slugName(t.name) + '.png')]));
       MUSIC_KEYS.forEach(k => aud(bgmList(k)));
       [...Object.keys(GAME_SFX_LABEL), ...Object.keys(SFX_LABEL)].forEach(k => aud([DB.urls['sfx:' + k], gameAudPath(k)]));
       return tasks;
@@ -4767,6 +4802,7 @@ ${pathLine('Ảnh nền bàn chơi Map 3', gameImgPath('background3'), 'img')}
       const behind = ['top', 'bottom', 'seats', 'map', 'layer'].map(id => document.getElementById(id));
       behind.forEach(el => { el.inert = true; });
       await idbLoadAll().catch(() => {});
+      navigator.storage?.persist?.().catch(() => {}); // xin trình duyệt giữ lại dữ liệu đã lưu
 
       // Toàn bộ tài nguyên: 2 ảnh bắt buộc (màn hình chính, nền bàn chơi) → ảnh còn lại → âm thanh
       const home = { kind: 'img', list: [DB.urls['home'], MEDIA.home ? joinPath(MEDIA.imgDir, MEDIA.home) : '', gameImgPath('home')] };
