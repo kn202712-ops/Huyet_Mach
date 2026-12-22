@@ -1856,9 +1856,11 @@
     };
 
     /* ===== CHẾ ĐỘ THỢ SĂN THÂY MA ===== */
-    const ZCOND = [['ST lẻ', x => x % 2 === 1], ['ST chẵn', x => x % 2 === 0], ['ST 1–6', x => x >= 1 && x <= 6], ['ST 3–7', x => x >= 3 && x <= 7], ['ST 1–3', x => x <= 3], ['ST 2–5', x => x >= 2 && x <= 5], ['ST từ 4', x => x >= 4], ['ST 5–10', x => x >= 5 && x <= 10], ['ST 10–15', x => x >= 10 && x <= 15], ['ST 1–5', x => x <= 5], ['ST từ 5', x => x >= 5]];
+    // 3 loại thây ma: Thường (đánh trúng là chết), Bản năng (ST chẵn/lẻ), Trí khôn (theo khoảng ST)
+    const ZCOND = [['Thường: mọi đòn', () => true], ['Bản năng: ST chẵn', x => x % 2 === 0], ['Bản năng: ST lẻ', x => x % 2 === 1], ['Trí khôn: ST 1–10', x => x >= 1 && x <= 10], ['Trí khôn: ST 11–20', x => x >= 11 && x <= 20], ['Trí khôn: ST 21–30', x => x >= 21 && x <= 30]];
+    const zKind = i => [0, 1 + Math.floor(i / 3) % 2, 3 + Math.floor(i / 3) % 3][i % 3];
     // 22 vị trí, mỗi vị trí 2 lá giống nhau = 44 lá
-    const zDeck = () => shuffle(Array.from({ length: 22 }, (_, i) => [0, 1].map(() => ({ no: i + 1, c: i % ZCOND.length }))).flat());
+    const zDeck = () => shuffle(Array.from({ length: 22 }, (_, i) => [0, 1].map(() => ({ no: i + 1, c: zKind(i) }))).flat());
     const cellOfNo = no => terrainCells().find(x => +G.map[x.r][x.c].code === no);
     async function dropCards(p, n) {
       for (let k = 0; k < n && p.hand.length; k++) {
@@ -3627,7 +3629,7 @@
         const ok = zDests(p, card, z).some(d => zOk(p, card, z, d));
         return big(z, `<b style="color:${ok ? '#39ff14' : '#ff8a3d'}">${ok ? 'Đủ điều kiện, chạm để diệt' : 'Sát thương không khớp'}</b>`, `data-act="zatk" data-v="${i}" role="button"`);
       }).join('');
-      const all = mode === 'read' ? `<h3>Toàn bộ chồng (mỗi số 2 lá)</h3><div style="text-align:left;font-size:12px;line-height:1.7">${TER3.map((t, i) => `<div>Số ${i + 1} · ${esc(t.name)}: <b>${ZCOND[i % ZCOND.length][0]}</b></div>`).join('')}</div>` : '';
+      const all = mode === 'read' ? `<h3>Toàn bộ chồng (mỗi số 2 lá)</h3><div style="text-align:left;font-size:12px;line-height:1.7">${TER3.map((t, i) => `<div>Số ${i + 1} · ${esc(t.name)}: <b>${ZCOND[zKind(i)][0]}</b></div>`).join('')}</div>` : '';
       box.innerHTML = `<div class="scrim" data-act="zclose"><div class="panel" data-stop style="max-height:85vh;overflow:auto;text-align:center">
         <h2>${mode === 'pick' ? 'Chọn 1 thây ma để tấn công' : 'Thây ma trên sân'}</h2>
         <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${field}</div>${all}
