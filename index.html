@@ -1025,17 +1025,14 @@
     ];
 
     const DEF = [
-      ['Khiên chống bạo động', a => a.range <= 2, 'Chặn 1 đòn ở Tầm 1–2.', 2],
-      ['Áo giáp Kevlar', a => a.st <= 15, 'Chặn 1 đòn có ST ≤ 15.', 2],
-      ['Mũ chống đạn', a => a.st <= 10, 'Chặn 1 đòn có ST ≤ 10.', 2],
-      ['Mai rùa', a => a.range === 1, 'Chặn 1 đòn cận chiến ở Tầm 1.', 1],
-      ['Bao cát', a => a.range >= 3, 'Chặn 1 đòn từ Tầm 3 trở lên.', 2],
-      ['Tấm chắn titan', a => a.st <= 22 && a.range >= 2, 'Chặn 1 đòn ST ≤ 22 ở Tầm 2+.', 1]
+      ['Mũ chống đạn', a => a.st >= 1 && a.st <= 7, 'Chặn 1 đòn có ST từ 1 đến 7.', 4],
+      ['Áo giáp Kevlar', a => a.st >= 8 && a.st <= 14, 'Chặn 1 đòn có ST từ 8 đến 14.', 3],
+      ['Khiên chống bạo động', a => a.st >= 15 && a.st <= 21, 'Chặn 1 đòn có ST từ 15 đến 21.', 3]
     ];
 
     // 6 loại Huyết Thanh trong chồng bài rút + 1 Huyết Thanh Khởi Nguyên độc bản (tổng đủ 7 loại)
     const SERUMS = [
-      ['Huyết Thanh Sinh Tồn I', 'surv1', 10, 3, '#d23b2e', 'Dùng ngay trực tiếp từ trên tay khi bị tấn công từ 1 đến 10 ST (không đặt vào ô trống) để hồi phục và sống sót. Nếu đã hồi phục thì không thể dùng các thẻ tấn công để phản đòn.'],
+      ['Huyết Thanh Sinh Tồn I', 'surv1', 10, 3, '#d23b2e', 'Dùng ngay từ tay khi bị tấn công 1–10 ST. Mỗi lượt của đối thủ chỉ 1 lá; vẫn được dùng súng sau đó.'],
       ['Huyết Thanh Sinh Tồn II', 'surv2', 20, 2, '#b91c1c', 'Dùng ngay trực tiếp từ trên tay khi bị tấn công từ 11 đến 20 điểm ST (không đặt vào ô trống) để hồi phục và sống sót.'],
       ['Huyết Thanh Thần Lực', 'might', 3, 2, '#f97316', 'Đặt lá bài ngửa vào ô trống: Buff tăng +3 ST cho vũ khí cận chiến khi đủ điều kiện, tự tiêu hao tấn công và đi vào chồng phế khí.'],
       ['Huyết Thanh Tàn Độc', 'cruel', 0, 2, '#9333ea', 'Đặt lá bài ngửa vào ô trống: Tấn công đối thủ không thể phản công (trừ dùng các lá bài khả năng chặn đòn và dùng Huyết Thanh Sinh Tồn).'],
@@ -1166,7 +1163,7 @@
         name: 'Huyết Thanh Sinh Tồn I',
         color: '#ef4444',
         tag: 'Loại 2 · Đỏ (1–10 ST) · Dùng ngay trên tay',
-        desc: 'Hồi phục ngay khi bị tấn công từ 1 đến 10 ST (không bị hạ gục). Nếu đã hồi phục thì không thể dùng các thẻ tấn công để phản đòn. Dùng ngay trực tiếp trên tay, không đặt vào ô trống.'
+        desc: 'Hồi phục ngay khi bị tấn công từ 1 đến 10 ST (không bị hạ gục). Mỗi lượt của đối thủ chỉ dùng 1 lá, vẫn được dùng súng sau đó. Dùng ngay trực tiếp trên tay, không đặt vào ô trống.'
       },
       {
         id: 'survive_2',
@@ -1913,6 +1910,7 @@
         G.discard.push(...p.hand, ...p.slots);
         p.hand = []; p.slots = []; p.pos = null;
         p.noAtk = p.noHeal = p.noCounter = false;
+      G.players.forEach(q => q.usedSurv = false); // lượt mới: được dùng lại 1 huyết thanh
         log(`Thây ma số ${z.no} cắn hạ ${p.name}.`);
         sfx('kill');
         await zoom([], `Thây ma cắn hạ ${p.name}`, 'Không có lá thủ để chặn.', true);
@@ -3061,7 +3059,7 @@
       // Các thẻ trên tay có khả năng chặn đòn đặc biệt (Dual Iron Cestus chặn 1-3 ST, Katana chặn Katana)
       const handBlocks = ctx.unblock ? [] : def.hand.filter(c => c.k === 'atk' && canCardBlockAttack(c, ctx));
       // Huyết Thanh Sinh Tồn trên tay dùng ngay (không cần đặt vào ô trống)
-      const handSurvives = def.hand.filter(c => isInstantSurvive(c) && c.fn && c.fn(ctx));
+      const handSurvives = def.usedSurv ? [] : def.hand.filter(c => isInstantSurvive(c) && c.fn && c.fn(ctx));
       const saved = pickSlot(def, ctx) >= 0;
       return { counters, handBlocks, handSurvives, saved };
     }
@@ -3089,8 +3087,8 @@
         opts.push({
           label: `Dùng ngay: ${c.name}`,
           sub: c.sk === 'surv1'
-            ? 'Kích hoạt trực tiếp từ trên tay: hồi phục ngay (1–10 ST) và sống sót, sau đó không thể dùng thẻ tấn công phản đòn.'
-            : 'Kích hoạt trực tiếp từ trên tay: hồi phục ngay (11–20 ST) và sống sót.',
+            ? 'Kích hoạt trực tiếp từ trên tay: hồi phục ngay (1–10 ST) và sống sót. Mỗi lượt của đối thủ chỉ dùng được 1 lá.'
+            : 'Kích hoạt trực tiếp từ trên tay: hồi phục ngay (11–20 ST) và sống sót. Mỗi lượt của đối thủ chỉ dùng được 1 lá.',
           kind: 'heal',
           value: { type: 'survive', card: c }
         });
@@ -3137,15 +3135,11 @@
     async function useInstantSurvive(v, h) {
       const idx = v.hand.indexOf(h);
       if (idx >= 0) v.hand.splice(idx, 1);
+      v.usedSurv = true;
       log(`${v.name} dùng ngay ${h.name} từ trên tay, hồi phục và sống sót!`);
       sfx('flip');
       playCardSound(h);
       await zoom([h], `${v.name} hồi phục sinh tồn!`, `${h.name} cứu mạng trực tiếp từ trên tay`);
-
-      if (h.sk === 'surv1') {
-        v.noCounter = true;
-        log(`${v.name} đã hồi phục bởi Huyết Thanh Sinh Tồn I: không thể dùng thẻ tấn công để phản đòn.`);
-      }
 
       G.discard.push(h);
     }
@@ -3178,7 +3172,7 @@
         return false;
       }
       // Bác Sĩ Tiền Tuyến cấp cứu
-      const doc = G.players.find(q => q.char.id === 'bacsi' && q.pos && q.hand.some(isInstantSurvive));
+      const doc = G.players.find(q => q.char.id === 'bacsi' && q.pos && q.hand.some(isInstantSurvive) && !v.usedSurv);
       if (doc) {
         const sc = doc.hand.find(isInstantSurvive);
         let yes = true;
@@ -3186,6 +3180,7 @@
           yes = await modal({ title: `${v.name} sắp bị hạ!`, text: `Bác Sĩ: bỏ 1 ${sc.name} để cấp cứu ${v === doc ? 'chính bạn' : v.name} và rút thêm 2 lá?`, opts: [{ label: 'Cấp cứu', kind: 'heal', value: true }, { label: 'Không', kind: 'bad', value: false }] });
         }
         if (yes) {
+          v.usedSurv = true;
           doc.hand.splice(doc.hand.indexOf(sc), 1);
           G.discard.push(sc);
           log(`${doc.name} (Bác Sĩ) bỏ ${sc.name} cấp cứu ${v.name} và rút thêm 2 lá.`);
@@ -4227,7 +4222,7 @@ ${pathLine('Ảnh nền bàn chơi Map 3', gameImgPath('background3'), 'img')}
       <h3>Các loại Huyết Thanh</h3>
       <ul>
         <li><b>Huyết Thanh Khởi Nguyên (Xanh lá):</b> Người đầu tiên hạ đối thủ và còn sống sở hữu lá này. Giữ lá này chạm mốc hết giờ sẽ thắng.</li>
-        <li><b>Huyết Thanh Sinh Tồn I & II (Đỏ):</b> Dùng ngay từ trên tay khi bị tấn công (không cần đặt vào ô trống). Loại I hồi phục khi bị đánh 1–10 ST (sau đó không thể dùng thẻ tấn công phản đòn); Loại II hồi phục khi bị đánh 11–20 ST.</li>
+        <li><b>Huyết Thanh Sinh Tồn I & II (Đỏ):</b> Dùng ngay từ trên tay khi bị tấn công (không cần đặt vào ô trống). Loại I hồi phục khi bị đánh 1–10 ST (mỗi lượt đối thủ chỉ 1 lá); Loại II hồi phục khi bị đánh 11–20 ST.</li>
         <li><b>Huyết Thanh kích hoạt ô trống (Đặt ngửa):</b> Thần Lực (Cam: +3 ST cận chiến), Tàn Độc (Tím: đối thủ không thể phản công trừ chặn đòn & Huyết Thanh Sinh Tồn), Viễn Chinh (Xanh dương: +1 tầm cho 1 lần bắn súng), Siêu Tốc (Vàng: +2 ô di chuyển).</li>
       </ul>
       <h3>Huyết Thanh Mê Hoặc & Trang bị</h3>
